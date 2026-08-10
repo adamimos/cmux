@@ -36,6 +36,7 @@ struct WorkspaceDetailDelayedTerminalPreviewView: View {
         .environment(browserStore)
         .environment(browserStreamStore)
         .environment(simulatorStreamStore)
+        .preferredColorScheme(Self.themeParitySystemAppearance)
         .overlay(alignment: .topLeading) {
             if Self.showsThemeParitySequence {
                 Color.clear
@@ -124,9 +125,25 @@ struct WorkspaceDetailDelayedTerminalPreviewView: View {
             }
             themeStage = fixture.stage
             if fixture.stage != themes.last?.stage {
-                try? await ContinuousClock().sleep(for: .seconds(5))
+                try? await ContinuousClock().sleep(for: Self.themeParityStageDuration)
             }
         }
+    }
+
+    private static var themeParitySystemAppearance: ColorScheme? {
+        switch ProcessInfo.processInfo.environment["CMUX_UITEST_THEME_PARITY_SYSTEM_APPEARANCE"] {
+        case "light": .light
+        case "dark": .dark
+        default: nil
+        }
+    }
+
+    private static var themeParityStageDuration: Duration {
+        let environment = ProcessInfo.processInfo.environment
+        guard let milliseconds = environment["CMUX_UITEST_THEME_PARITY_STAGE_MILLISECONDS"].flatMap(Int.init) else {
+            return .seconds(5)
+        }
+        return .milliseconds(max(1_000, milliseconds))
     }
 
     private func themeParityFrame(
