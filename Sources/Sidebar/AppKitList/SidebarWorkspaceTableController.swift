@@ -166,6 +166,10 @@ final class SidebarWorkspaceTableController: NSObject, NSTableViewDataSource, NS
         widthRemeasureTask?.cancel()
         widthRemeasureTask = nil
         let postUpdateActions = detachLoadedCells()
+        // Full end path: the SwiftUI-side drag state (registry entry, drag
+        // autoscroll) must be released too — actions goes nil on the next
+        // line, so this is the last chance to balance an in-flight begin.
+        actions?.endWorkspaceDrag()
         workspaceDragSessionDidEnd()
         actions = nil
         unreadObservation?.cancel()
@@ -279,6 +283,8 @@ final class SidebarWorkspaceTableController: NSObject, NSTableViewDataSource, NS
         rows = rows
             .filter { liveIds.contains($0.workspaceId) }
             .map { $0.presentationSnapshot() }
+        // Full end path — see dismantleContainerView.
+        actions?.endWorkspaceDrag()
         workspaceDragSessionDidEnd()
         actions = nil
         workspaceIds = liveWorkspaceIds
@@ -726,10 +732,14 @@ final class SidebarWorkspaceTableController: NSObject, NSTableViewDataSource, NS
     func tableView(_ tableView: NSTableView, pasteboardWriterForRow row: Int) -> (any NSPasteboardWriting)? {
         // Group headers intentionally mint their anchor payload: anchor drags
         // route to top-level whole-group plans and are rejected cross-window.
-        guard rows.indices.contains(row), let actions else { return nil }
+        guard rows.indices.contains(row), actions != nil else { return nil }
         let workspaceId = rows[row].workspaceId
-        actions.beginWorkspaceDrag(workspaceId)
-        workspaceDragSessionDidBegin()
+        // Drag state is armed in draggingSession(_:willBeginAt:), not here:
+        // AppKit calls this on mouse-down to probe draggability, so a press
+        // that never crosses the drag threshold would leave the drag registry
+        // armed with no session to balance it — and the payload minted below
+        // outlives the press on the drag pasteboard, which keeps the stale
+        // registry entry satisfying pointer-up drag routing indefinitely.
         let item = NSPasteboardItem()
         item.setString(
             "\(SidebarTabDragPayload.prefix)\(workspaceId.uuidString)",
@@ -745,6 +755,16 @@ final class SidebarWorkspaceTableController: NSObject, NSTableViewDataSource, NS
         forRowIndexes rowIndexes: IndexSet
     ) {
         _ = screenPoint
+        // Arm drag state here — the one callback AppKit fires only when a
+        // session truly exists — so every begin is balanced by the
+        // draggingSession(_:endedAt:) below. Fires once per session, where
+        // pasteboardWriterForRow fired once per dragged row.
+        if let anchorRow = rowIndexes.first,
+           rows.indices.contains(anchorRow),
+           let actions {
+            actions.beginWorkspaceDrag(rows[anchorRow].workspaceId)
+            workspaceDragSessionDidBegin()
+        }
         let draggedRows = Array(rowIndexes)
         session.enumerateDraggingItems(
             options: [],
